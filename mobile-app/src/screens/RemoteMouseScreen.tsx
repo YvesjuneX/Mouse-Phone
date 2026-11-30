@@ -4,7 +4,8 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Alert, KeyboardAvoidingView, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from "react-native";
 import { useEffect, useRef, useState } from "react";
 import { SafeAreaProvider, initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { DISCOVERY_COOLDOWN_MS, discoverComputers, discoveryAddresses } from '../services/network/discovery';
+import { DISCOVERY_COOLDOWN_MS } from '../services/network/discovery';
+import { discoverMdnsComputers } from '../services/network/mdns';
 import { loadComputers, saveComputers } from '../services/storage/computers';
 import { connectRemoteSocket, sendRemoteMessage } from '../services/websocket/remoteSocket';
 import { newKeyPair, SecureSession, sessionCodeSecret } from '../services/websocket/secureSession';
@@ -276,15 +277,12 @@ function RemoteMouse() {
     setSearching(true);
     setSearchMessage('Buscando en la red local…');
     try {
-      const parts = (await Network.getIpAddressAsync()).split(".");
-      if (parts.length !== 4 || parts.some((part) => !/^\d+$/.test(part) || Number(part) > 255) || parts[0] === '0' || parts[0] === '127') throw new Error("No se pudo obtener la IPv4 del móvil. Comprueba la conexión Wi-Fi.");
-      const addresses = discoveryAddresses(parts.join('.'), computers.map(computer => computer.ip));
       let visible = 0;
-      await discoverComputers(addresses, (computer) => {
+      await discoverMdnsComputers((computer) => {
         if (ignored.current.has(computer.ip)) return;
         rememberComputer(computer);
         visible++;
-        setSearchMessage(`${visible} ordenador(es) encontrado(s). Puedes seleccionarlo mientras continúa la búsqueda.`);
+        setSearchMessage(`${visible} ordenador(es) encontrado(s) mediante la red local.`);
       });
       setSearchMessage(visible ? `${visible} ordenador(es) encontrado(s). Selecciona uno para conectar.` : 'No se encontró ningún ordenador. Comprueba el servidor o añade su IP manualmente.');
     } catch (error) { setSearchMessage(error instanceof Error ? error.message : 'No se pudo completar la búsqueda.'); }

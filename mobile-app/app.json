@@ -42,7 +42,13 @@
     },
     "ios": {
       "bundleIdentifier": "com.yvesjunex.mousephone",
-      "buildNumber": "1"
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Permite a Mouse Phone encontrar ordenadores en tu red local.",
+        "NSBonjourServices": [
+          "_mousephone._tcp"
+        ]
+      }
     },
     "extra": {
       "eas": {

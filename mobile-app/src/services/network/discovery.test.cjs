@@ -9,6 +9,12 @@ compiled._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText, filename);
 const { probeComputer, discoverComputers, discoveryAddresses } = compiled.exports;
+const mdnsFilename = require('node:path').join(__dirname, 'mdnsComputer.ts');
+const mdnsCompiled = new Module(mdnsFilename, module);
+mdnsCompiled._compile(ts.transpileModule(fs.readFileSync(mdnsFilename, 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+}).outputText, mdnsFilename);
+const { computerFromMdnsService } = mdnsCompiled.exports;
 
 test('known computers and neighbours are in first batch without losing other addresses', () => {
   const addresses = discoveryAddresses('192.168.1.130', ['192.168.2.9', '192.168.1.200', '192.168.1.200']);
@@ -68,4 +74,15 @@ test('unrelated service is not presented as a computer', async () => {
     close() { clearTimeout(this.timer); }
   };
   assert.equal(await probeComputer('other', 15), null);
+});
+
+test('mDNS service uses its advertised name and IPv4 address', () => {
+  assert.deepEqual(computerFromMdnsService({
+    name: 'fallback name', port: 8765, ipv4: ['192.168.1.20'], addresses: [], txt: { name: 'Ordenador salón' },
+  }, 8765), { name: 'Ordenador salón', ip: '192.168.1.20' });
+});
+
+test('mDNS ignores services with an unexpected port or missing IPv4', () => {
+  assert.equal(computerFromMdnsService({ name: 'other', port: 9876, ipv4: ['192.168.1.20'], addresses: [], txt: {} }, 8765), null);
+  assert.equal(computerFromMdnsService({ name: 'other', port: 8765, ipv4: [], addresses: ['host.local'], txt: {} }, 8765), null);
 });
