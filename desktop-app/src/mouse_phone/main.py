@@ -15,10 +15,13 @@ from mouse_phone.security.active_sessions import ActiveSessions
 from mouse_phone.security.pairing_rate_limiter import PairingRateLimiter
 from mouse_phone.security.network_limits import ConnectionGuard
 from mouse_phone.system.network import local_ip
+from mouse_phone.system.instance_control import InstanceControl
 from mouse_phone.system.processes import stop_previous_server
 from mouse_phone.system.service_discovery import ServiceAnnouncement
+from mouse_phone.system.windows_startup import BACKGROUND_ARGUMENT, WindowsStartup
 from mouse_phone.transport.websocket_server import handle_client
 from mouse_phone.ui.desktop_window import DesktopWindow
+from mouse_phone.ui.system_tray import SystemTray
 
 
 class ServerRuntime:
@@ -81,14 +84,48 @@ async def main() -> None:
 
 def run() -> None:
     pyautogui.PAUSE = 0; pyautogui.MINIMUM_DURATION = 0
+    # Si otra instancia ya presta el servicio, solo pedimos que muestre su UI.
+    if InstanceControl.request_show():
+        return
+
     pairing, registry = PairingManager(), DeviceRegistry()
     sessions, limiter = ActiveSessions(registry), PairingRateLimiter()
     connection_guard = ConnectionGuard(MAX_OPEN_CONNECTIONS, MAX_CONNECTIONS_PER_SOURCE, MAX_NEW_CONNECTIONS_PER_MINUTE)
     ip = local_ip()
     runtime = ServerRuntime(ip, pairing, registry, sessions, limiter, connection_guard)
+    startup = WindowsStartup()
+    show_requested = threading.Event()
+    control = InstanceControl(show_requested.set)
+    background = BACKGROUND_ARGUMENT in __import__("sys").argv[1:]
+    tray = SystemTray(show_requested.set, runtime.stop)
+
+    def show_window(stop_on_close: bool) -> None:
+        DesktopWindow(
+            ip, pairing, registry, sessions,
+            runtime.stop if stop_on_close else lambda: None,
+            startup.enabled(), startup.set_enabled, show_requested,
+        ).run()
+
     try:
+        control.start()
         runtime.start()
-        DesktopWindow(ip, pairing, registry, sessions, runtime.stop).run()
+        if background:
+            try:
+                tray.start()
+            except Exception as error:
+                # El servicio continúa disponible incluso si Windows no puede
+                # mostrar el icono de bandeja por una incidencia puntual.
+                print(f"No se pudo mostrar Mouse Phone en la bandeja: {error}")
+            while not runtime.stop_requested.is_set():
+                if show_requested.wait(0.25):
+                    show_requested.clear()
+                    show_window(stop_on_close=False)
+        else:
+            show_window(stop_on_close=True)
     except KeyboardInterrupt:
         runtime.stop()
         print("\nServidor detenido")
+    finally:
+        runtime.stop()
+        control.stop()
+        tray.stop()

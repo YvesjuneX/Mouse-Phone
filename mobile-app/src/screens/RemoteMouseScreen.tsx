@@ -172,7 +172,15 @@ function RemoteMouse() {
         }
       } catch { finishPairingAttempt(); setPairingError('La respuesta del ordenador no es válida.'); }
     };
-    ws.onerror = () => { if (socket.current === ws && !(ws as any).reconnecting) { finishPairingAttempt(); setPairingError('No se pudo conectar con el ordenador en la red local. Comprueba que ambos dispositivos usan la misma Wi-Fi y que el servidor está iniciado.'); setState("error"); } };
+    ws.onerror = () => {
+      if (socket.current === ws && !(ws as any).reconnecting) {
+        finishPairingAttempt();
+        setCodeReady(false);
+        (ws as any).offerPublic = undefined;
+        setPairingError('No se pudo conectar con el ordenador en la red local. Comprueba que ambos dispositivos usan la misma Wi-Fi y que el servidor está iniciado.');
+        setState("error");
+      }
+    };
     ws.onclose = (event) => {
       if (socket.current !== ws) return;
       finishPairingAttempt();
@@ -181,9 +189,17 @@ function RemoteMouse() {
         && !(ws as any).authorizationRejected
         && event.code !== 4000
         && event.code !== 4003;
+      const wasConnected = connectedSocket.current === ws;
       socket.current = null;
-      if (connectedSocket.current === ws) connectedSocket.current = null;
+      if (wasConnected) connectedSocket.current = null;
       secureSession.current = null;
+      if ((ws as any).mode === 'code' && !wasConnected) {
+        setCodeReady(false);
+        (ws as any).offerPublic = undefined;
+        if (!pairingLocked) {
+          setPairingError('La preparación del código se interrumpió. Pulsa Reintentar preparación para crear una conexión nueva.');
+        }
+      }
       rememberComputer(computer);
       if (shouldRetry) {
         setState('conectando');
@@ -241,7 +257,14 @@ function RemoteMouse() {
       secureSession.current = session;
       sendRemoteMessage(socket.current, session.encrypt({ type: 'confirm', mode: 'code', code })); return;
     } else {
-      setPairingError('La conexión segura se está preparando.');
+      // codeReady puede pertenecer a un socket que se cerró entre dos toques.
+      // Reiniciar aquí evita dejar la ventana en un estado sin salida.
+      pairingSecret.current = '';
+      secureSession.current = null;
+      setCodeReady(false);
+      setPairingLocked(false);
+      setPairingError('Reiniciando la preparación del código en el ordenador…');
+      void connect(pairingComputer, '', true);
     }
   };
 
@@ -377,7 +400,7 @@ function RemoteMouse() {
         <View style={styles.sheetHeader}><Text style={styles.sheetTitle}>Confirmar ordenador</Text><TouchableOpacity onPress={() => setShowPairingSheet(false)}><Text style={styles.close}>×</Text></TouchableOpacity></View>
         <Text style={styles.pairingInfo}>{pairingComputer?.name} · {pairingComputer?.ip}</Text>
         {pairingSecret.current ? <Text style={styles.pairingHelp}>El QR ya contiene la autorización. Pulsa para conectar de forma segura.</Text> : pairingLocked ? <Text style={styles.pairingHelp}>El emparejamiento por código está temporalmente bloqueado. Puedes usar el QR o volver a intentarlo más tarde.</Text> : codeReady ? <><Text style={styles.pairingHelp}>Introduce el código de seis cifras que muestra ahora el ordenador.</Text><TextInput editable={!pairingSubmitting} value={pairingCode} onChangeText={(value) => setPairingCode(value.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" maxLength={6} placeholder="000000" placeholderTextColor="#92a0b8" style={[styles.input, styles.codeInput]} /></> : <Text style={styles.pairingHelp}>Preparando un código nuevo en el ordenador…</Text>}
-        <TouchableOpacity disabled={pairingSubmitting || pairingLocked || (!pairingSecret.current && !codeReady)} style={[styles.addButton, (pairingSubmitting || pairingLocked || (!pairingSecret.current && !codeReady)) && styles.disabledButton]} onPress={submitPairing}><Text style={styles.connectText}>{pairingSubmitting ? 'Comprobando código…' : pairingSecret.current ? 'Conectar mediante QR' : pairingLocked ? 'Emparejamiento bloqueado' : codeReady ? 'Conectar de forma segura' : 'Esperando código…'}</Text></TouchableOpacity>
+        <TouchableOpacity disabled={pairingSubmitting || pairingLocked} style={[styles.addButton, (pairingSubmitting || pairingLocked) && styles.disabledButton]} onPress={submitPairing}><Text style={styles.connectText}>{pairingSubmitting ? 'Comprobando código…' : pairingSecret.current ? 'Conectar mediante QR' : pairingLocked ? 'Emparejamiento bloqueado' : codeReady ? 'Conectar de forma segura' : 'Reintentar preparación'}</Text></TouchableOpacity>
         <TouchableOpacity style={styles.qrAlternative} onPress={openScanner}><Text style={styles.searchText}>▣  Escanear código QR</Text></TouchableOpacity>
         {!!pairingError && <Text style={styles.error}>{pairingError}</Text>}
       </View></KeyboardAvoidingView>
