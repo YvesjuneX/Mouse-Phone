@@ -54,7 +54,11 @@ function RemoteMouse() {
   const [pairingLocked, setPairingLocked] = useState(false);
   const [pairingSubmitting, setPairingSubmitting] = useState(false);
   const [pairingComputer, setPairingComputer] = useState<SavedComputer | null>(null);
+  const [pairingName, setPairingName] = useState('');
   const [pairingError, setPairingError] = useState('');
+  const [editingComputer, setEditingComputer] = useState<SavedComputer | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [showRenameSheet, setShowRenameSheet] = useState(false);
   const pairingSecret = useRef('');
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const socket = useRef<WebSocket | null>(null);
@@ -103,6 +107,28 @@ function RemoteMouse() {
         setComputers(next);
         void saveComputers(next).catch(() => Alert.alert("Error", "No se pudo guardar la eliminación."));
       } },
+    ]);
+
+  const saveComputerName = () => {
+    if (!editingComputer) return;
+    const newName = renameValue.trim();
+    if (!newName) {
+      Alert.alert('Nombre necesario', 'Escribe un nombre para el ordenador.');
+      return;
+    }
+    const next = computers.map((computer) => computer.ip === editingComputer.ip ? { ...computer, name: newName } : computer);
+    setComputers(next);
+    void saveComputers(next).catch(() => Alert.alert('Error', 'No se pudo guardar el nuevo nombre.'));
+    if (activeComputer?.ip === editingComputer.ip) setActiveComputer({ ...activeComputer, name: newName });
+    setShowRenameSheet(false);
+    setEditingComputer(null);
+  };
+
+  const manageComputer = (computer: SavedComputer) => Alert.alert(
+    'Gestionar ordenador', computer.name, [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Cambiar nombre', onPress: () => { setEditingComputer(computer); setRenameValue(computer.name); setShowRenameSheet(true); } },
+      { text: 'Eliminar', style: 'destructive', onPress: () => deleteComputer(computer) },
     ]);
 
   const stopReconnect = () => {
@@ -238,17 +264,19 @@ function RemoteMouse() {
 
   const openPairing = async (computer: SavedComputer) => {
     pairingSecret.current = ''; secureSession.current = null; finishPairingAttempt(); setCodeReady(false); setPairingLocked(false);
-    if (await readCredential(computer.ip)) { setPairingComputer(computer); setPairingError(''); void connect(computer, ''); return; }
-    setPairingComputer(computer); setPairingCode(''); setPairingError('Preparando un código seguro en el ordenador…'); setShowAddSheet(false); setShowPairingSheet(true); void connect(computer, '', true);
+    if (await readCredential(computer.ip)) { setPairingComputer(computer); setPairingName(computer.name); setPairingError(''); void connect(computer, ''); return; }
+    setPairingComputer(computer); setPairingName(computer.name); setPairingCode(''); setPairingError('Preparando un código seguro en el ordenador…'); setShowAddSheet(false); setShowPairingSheet(true); void connect(computer, '', true);
   };
 
   const submitPairing = () => {
     if (!pairingComputer) return;
     if (pairingSubmitInFlight.current) return;
     if (pairingSecret.current) {
+      const computer = { ...pairingComputer, name: pairingName.trim() || pairingComputer.name };
+      setPairingComputer(computer);
       pairingSubmitInFlight.current = true; setPairingSubmitting(true);
       setPairingError('Conectando mediante el código QR…');
-      void connect(pairingComputer, pairingCode.trim());
+      void connect(computer, pairingCode.trim());
     } else if (codeReady && socket.current && (socket.current as any).offerPublic) {
       const code = pairingCode.trim();
       if (code.length !== 6) { setPairingError('Introduce los seis dígitos del código que muestra el ordenador.'); return; }
@@ -281,8 +309,18 @@ function RemoteMouse() {
       const url = new URL(data);
       const ip = url.searchParams.get('ip'); const code = url.searchParams.get('code'); const secret = url.searchParams.get('secret'); const expires = Number(url.searchParams.get('expires'));
       if (url.protocol !== 'mousephone:' || url.hostname !== 'pair' || !ip || !code || !secret || code.length !== 6 || !Number.isFinite(expires) || expires * 1000 <= Date.now()) throw new Error();
+      const advertisedName = url.searchParams.get('name')?.trim() || 'Ordenador escaneado';
+      const existing = computers.find((computer) => computer.ip === ip);
+      const computer = existing || { name: advertisedName, ip };
       ignored.current.delete(ip);
-      pairingSecret.current = secret; setCodeReady(true); setPairingLocked(false); setShowScanner(false); setPairingComputer({ name: 'Ordenador escaneado', ip }); setPairingCode(code); setPairingError(''); setShowPairingSheet(true);
+      pairingSecret.current = secret; setCodeReady(true); setPairingLocked(false); setShowScanner(false); setPairingComputer(computer); setPairingName(computer.name); setPairingCode(code); setPairingError('');
+      if (existing) {
+        // Ya estaba guardado: el QR basta para renovar el emparejamiento y abrir el control.
+        setShowPairingSheet(false);
+        void connect(existing, code);
+      } else {
+        setShowPairingSheet(true);
+      }
     } catch { setPairingError('Este código QR no es válido o ya ha caducado.'); }
   };
 
@@ -386,7 +424,7 @@ function RemoteMouse() {
   return <View style={[styles.container, screenInsets]}>
     <StatusBar style="light" /><View style={styles.listHeader}><View><Text style={styles.title}>Ordenadores</Text><Text style={styles.subtitle}>Elige un ordenador para empezar</Text></View><TouchableOpacity accessibilityRole="button" accessibilityLabel="Añadir ordenador mediante código QR" style={styles.qrButton} onPress={openScanner}><Text style={styles.qrButtonIcon}>▣</Text><Text style={styles.qrButtonText}>QR</Text></TouchableOpacity></View>
     <ScrollView style={styles.computerList} contentContainerStyle={[styles.listContent, { paddingBottom: Math.max(96, insets.bottom + 86) }]}>
-      {computers.map((computer) => <TouchableOpacity key={computer.ip} style={styles.computer} onPress={() => openPairing(computer)} onLongPress={() => deleteComputer(computer)} delayLongPress={500}><View><Text style={styles.computerName}>{computer.name}</Text><Text style={styles.computerIp}>{computer.ip}</Text></View><Text style={styles.connectText}>Conectar  ›</Text></TouchableOpacity>)}
+      {computers.map((computer) => <TouchableOpacity key={computer.ip} style={styles.computer} onPress={() => openPairing(computer)} onLongPress={() => manageComputer(computer)} delayLongPress={500}><View><Text style={styles.computerName}>{computer.name}</Text><Text style={styles.computerIp}>{computer.ip}</Text></View><Text style={styles.connectText}>Conectar  ›</Text></TouchableOpacity>)}
       {!computers.length && <Text style={styles.hint}>{searching ? "Buscando ordenadores en esta Wi‑Fi…" : "Aún no hay ordenadores guardados."}</Text>}
       <TouchableOpacity style={styles.searchButton} onPress={findComputer} disabled={searching}><Text style={styles.searchText}>{searching ? "Buscando…" : "⌕  Buscar ordenadores en esta Wi‑Fi"}</Text></TouchableOpacity>
       {!!searchMessage && <Text style={styles.hint}>{searchMessage}</Text>}
@@ -399,10 +437,19 @@ function RemoteMouse() {
         <View style={styles.sheetHandle} />
         <View style={styles.sheetHeader}><Text style={styles.sheetTitle}>Confirmar ordenador</Text><TouchableOpacity onPress={() => setShowPairingSheet(false)}><Text style={styles.close}>×</Text></TouchableOpacity></View>
         <Text style={styles.pairingInfo}>{pairingComputer?.name} · {pairingComputer?.ip}</Text>
-        {pairingSecret.current ? <Text style={styles.pairingHelp}>El QR ya contiene la autorización. Pulsa para conectar de forma segura.</Text> : pairingLocked ? <Text style={styles.pairingHelp}>El emparejamiento por código está temporalmente bloqueado. Puedes usar el QR o volver a intentarlo más tarde.</Text> : codeReady ? <><Text style={styles.pairingHelp}>Introduce el código de seis cifras que muestra ahora el ordenador.</Text><TextInput editable={!pairingSubmitting} value={pairingCode} onChangeText={(value) => setPairingCode(value.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" maxLength={6} placeholder="000000" placeholderTextColor="#92a0b8" style={[styles.input, styles.codeInput]} /></> : <Text style={styles.pairingHelp}>Preparando un código nuevo en el ordenador…</Text>}
+        {pairingSecret.current ? <><Text style={styles.pairingHelp}>El QR ya contiene la autorización. Puedes cambiar el nombre con el que se guardará en este móvil.</Text><TextInput editable={!pairingSubmitting} value={pairingName} onChangeText={setPairingName} placeholder="Nombre del ordenador" placeholderTextColor="#92a0b8" style={styles.input} /></> : pairingLocked ? <Text style={styles.pairingHelp}>El emparejamiento por código está temporalmente bloqueado. Puedes usar el QR o volver a intentarlo más tarde.</Text> : codeReady ? <><Text style={styles.pairingHelp}>Introduce el código de seis cifras que muestra ahora el ordenador.</Text><TextInput editable={!pairingSubmitting} value={pairingCode} onChangeText={(value) => setPairingCode(value.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" maxLength={6} placeholder="000000" placeholderTextColor="#92a0b8" style={[styles.input, styles.codeInput]} /></> : <Text style={styles.pairingHelp}>Preparando un código nuevo en el ordenador…</Text>}
         <TouchableOpacity disabled={pairingSubmitting || pairingLocked} style={[styles.addButton, (pairingSubmitting || pairingLocked) && styles.disabledButton]} onPress={submitPairing}><Text style={styles.connectText}>{pairingSubmitting ? 'Comprobando código…' : pairingSecret.current ? 'Conectar mediante QR' : pairingLocked ? 'Emparejamiento bloqueado' : codeReady ? 'Conectar de forma segura' : 'Reintentar preparación'}</Text></TouchableOpacity>
         <TouchableOpacity style={styles.qrAlternative} onPress={openScanner}><Text style={styles.searchText}>▣  Escanear código QR</Text></TouchableOpacity>
         {!!pairingError && <Text style={styles.error}>{pairingError}</Text>}
+      </View></KeyboardAvoidingView>
+    </Modal>
+    <Modal transparent animationType="slide" visible={showRenameSheet} onRequestClose={() => setShowRenameSheet(false)}>
+      <KeyboardAvoidingView style={styles.sheetBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}><View style={[styles.sheet, sheetInsets]}>
+        <View style={styles.sheetHandle} />
+        <View style={styles.sheetHeader}><Text style={styles.sheetTitle}>Cambiar nombre</Text><TouchableOpacity onPress={() => setShowRenameSheet(false)}><Text style={styles.close}>×</Text></TouchableOpacity></View>
+        <Text style={styles.pairingHelp}>Este cambio solo se guarda en tu móvil.</Text>
+        <TextInput autoFocus value={renameValue} onChangeText={setRenameValue} placeholder="Nombre del ordenador" placeholderTextColor="#92a0b8" style={styles.input} />
+        <TouchableOpacity style={styles.addButton} onPress={saveComputerName}><Text style={styles.connectText}>Guardar nombre</Text></TouchableOpacity>
       </View></KeyboardAvoidingView>
     </Modal>
     <Modal visible={showScanner} animationType="slide" onRequestClose={() => setShowScanner(false)}><View style={styles.scanner}><CameraView style={styles.camera} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={handleQr} /><View style={[styles.scannerOverlay, scannerInsets]}><Text style={styles.scannerTitle}>Escanea el QR del ordenador</Text><Text style={styles.scannerHint}>El código cambia automáticamente por seguridad.</Text><TouchableOpacity style={styles.scannerClose} onPress={() => setShowScanner(false)}><Text style={styles.connectText}>Cancelar</Text></TouchableOpacity></View></View></Modal>

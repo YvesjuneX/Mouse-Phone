@@ -16,9 +16,10 @@ from mouse_phone.security.active_sessions import ActiveSessions
 
 
 class DesktopWindow:
-    def __init__(self, ip: str, pairing: PairingManager, registry: DeviceRegistry, sessions: ActiveSessions, on_close, startup_enabled, on_startup_changed, show_requested=None):
+    def __init__(self, ip: str, pairing: PairingManager, registry: DeviceRegistry, sessions: ActiveSessions, on_close, startup_enabled, on_startup_changed, show_requested=None, computer_name="", on_computer_name_changed=None):
         self.ip, self.pairing, self.registry, self.sessions, self.on_close = ip, pairing, registry, sessions, on_close
         self.on_startup_changed, self.show_requested = on_startup_changed, show_requested
+        self.on_computer_name_changed = on_computer_name_changed
         self.root = tk.Tk()
         self.root.title("Mouse Phone")
         self.root.resizable(False, False)
@@ -42,6 +43,12 @@ class DesktopWindow:
         self.startup_enabled = tk.BooleanVar(value=startup_enabled)
         ttk.Checkbutton(settings_panel, text="Iniciar Mouse Phone con Windows (en segundo plano)", variable=self.startup_enabled, command=self.change_startup).pack(anchor="w")
         tk.Label(settings_panel, text="Al abrir Mouse Phone manualmente volverás a ver esta ventana.", bg="#101828", fg="#aebbd1", wraplength=360, justify="left").pack(anchor="w", pady=(4, 0))
+        name_row = tk.Frame(settings_panel, bg="#101828")
+        name_row.pack(fill="x", pady=(10, 0))
+        tk.Label(name_row, text="Nombre anunciado:", bg="#101828", fg="#aebbd1").pack(side="left")
+        self.computer_name = tk.StringVar(value=computer_name)
+        ttk.Entry(name_row, textvariable=self.computer_name, width=25).pack(side="left", padx=(8, 4))
+        ttk.Button(name_row, text="Guardar", command=self.change_computer_name).pack(side="left")
         settings = tk.LabelFrame(frame, text="Dispositivos y acceso", bg="#101828", fg="white", padx=8, pady=8)
         settings.pack(fill="x", pady=(16, 0))
         self.device_list = tk.Listbox(settings, height=5, width=42)
@@ -72,7 +79,7 @@ class DesktopWindow:
 
     def payload(self) -> str:
         details = self.pairing.current()
-        return "mousephone://pair?" + urlencode({"ip": self.ip, "port": PORT, "code": details.code, "expires": int(details.expires_at), "secret": base64.b64encode(details.qr_secret).decode()})
+        return "mousephone://pair?" + urlencode({"ip": self.ip, "port": PORT, "name": self.computer_name.get().strip(), "code": details.code, "expires": int(details.expires_at), "secret": base64.b64encode(details.qr_secret).decode()})
 
     def regenerate(self) -> None:
         self.pairing.renew()
@@ -85,6 +92,15 @@ class DesktopWindow:
         except OSError as error:
             self.startup_enabled.set(not enabled)
             messagebox.showerror("No se pudo actualizar el inicio automático", str(error), parent=self.root)
+
+    def change_computer_name(self) -> None:
+        if not self.on_computer_name_changed:
+            return
+        try:
+            self.computer_name.set(self.on_computer_name_changed(self.computer_name.get()))
+            self.refresh()
+        except (OSError, ValueError) as error:
+            messagebox.showerror("No se pudo actualizar el nombre", str(error), parent=self.root)
 
     def check_show_request(self) -> None:
         if self.show_requested and self.show_requested.is_set():

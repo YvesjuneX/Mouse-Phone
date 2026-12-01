@@ -15,7 +15,7 @@ class DeviceRegistry:
         if needs_migration: self._save()
 
     def _load(self):
-        default = {"temporary_minutes": 30, "devices": {}}
+        default = {"temporary_minutes": 30, "computer_name": "", "devices": {}}
         try:
             wrapper = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(wrapper, dict): return default, False
@@ -37,6 +37,20 @@ class DeviceRegistry:
         os.replace(temporary, self.path)
         restrict_to_current_user(self.path)
     def temporary_minutes(self): return int(self.data.get("temporary_minutes", 30))
+
+    def computer_name(self, fallback: str) -> str:
+        with self.lock:
+            name = self.data.get("computer_name")
+            return name.strip() if isinstance(name, str) and name.strip() else fallback
+
+    def set_computer_name(self, name: str) -> str:
+        cleaned = " ".join(name.split())[:64]
+        if not cleaned:
+            raise ValueError("El nombre del ordenador no puede estar vacío.")
+        with self.lock:
+            self.data["computer_name"] = cleaned
+            self._save()
+        return cleaned
     def set_temporary_minutes(self, minutes: int):
         with self.lock:
             self.data["temporary_minutes"] = max(1, min(1440, minutes))

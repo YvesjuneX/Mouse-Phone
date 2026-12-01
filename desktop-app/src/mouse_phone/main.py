@@ -1,5 +1,6 @@
 """Composición y arranque del servicio de escritorio."""
 import asyncio
+import socket
 import threading
 
 import pyautogui
@@ -45,7 +46,7 @@ class ServerRuntime:
             async def client_handler(websocket):
                 await handle_client(websocket, self.pairing, self.registry, self.sessions, self.limiter, self.connection_guard)
             async with websockets.serve(client_handler, "0.0.0.0", PORT, compression=None, max_size=16_384, max_queue=16):
-                self.announcement = ServiceAnnouncement(self.ip)
+                self.announcement = ServiceAnnouncement(self.ip, self.registry.computer_name(socket.gethostname()))
                 try:
                     self.announcement.start()
                 except Exception as error:
@@ -70,6 +71,20 @@ class ServerRuntime:
 
     def stop(self) -> None:
         self.stop_requested.set()
+
+    def set_computer_name(self, name: str) -> str:
+        """Persiste el nombre y vuelve a anunciarlo sin detener el servidor."""
+        saved_name = self.registry.set_computer_name(name)
+        if hasattr(self, "announcement"):
+            # Que mDNS no esté disponible no debe impedir guardar el nombre ni
+            # actualizar el QR. El servidor WebSocket sigue funcionando igual.
+            try:
+                self.announcement.stop()
+                self.announcement = ServiceAnnouncement(self.ip, saved_name)
+                self.announcement.start()
+            except Exception as error:
+                print(f"No se pudo actualizar el anuncio mDNS: {error}")
+        return saved_name
 
 
 async def main() -> None:
@@ -104,6 +119,7 @@ def run() -> None:
             ip, pairing, registry, sessions,
             runtime.stop if stop_on_close else lambda: None,
             startup.enabled(), startup.set_enabled, show_requested,
+            registry.computer_name(socket.gethostname()), runtime.set_computer_name,
         ).run()
 
     try:

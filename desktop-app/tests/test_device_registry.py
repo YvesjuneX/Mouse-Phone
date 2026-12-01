@@ -38,3 +38,10 @@ class DeviceRegistryTests(unittest.TestCase):
         self.assertTrue(self.registry.revoke_temporary("phone"))
         self.assertIsNone(self.registry.authorize("phone"))
         self.assertFalse(self.registry.revoke_temporary("unknown"))
+
+    def test_computer_name_persists_and_rejects_empty_values(self):
+        self.assertEqual(self.registry.computer_name("PC"), "PC")
+        self.assertEqual(self.registry.set_computer_name("  Ordenador   salón  "), "Ordenador salón")
+        self.assertEqual(DeviceRegistry(self.registry.path).computer_name("PC"), "Ordenador salón")
+        with self.assertRaises(ValueError):
+            self.registry.set_computer_name("  ")
