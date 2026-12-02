@@ -36,6 +36,19 @@ class ActiveSessions:
         with self._lock:
             item = self._sessions.pop(session_id, None)
         if not item: return False
+        self._close_item(item)
+        return True
+
+    def end_for_device(self, device_id: str) -> int:
+        """Finaliza todas las sesiones activas de un móvil registrado."""
+        with self._lock:
+            session_ids = [sid for sid, item in self._sessions.items() if item["device_id"] == device_id]
+            items = [self._sessions.pop(sid) for sid in session_ids]
+        for item in items:
+            self._close_item(item)
+        return len(items)
+
+    def _close_item(self, item) -> None:
         revoked = self.registry.revoke_temporary(item["device_id"]) if self.registry else False
         reason = "temporary access ended" if revoked else "ended by computer"
         async def close_connection() -> None:
@@ -45,4 +58,3 @@ class ActiveSessions:
                 await item["websocket"].close(code=4000, reason=reason)
 
         item["loop"].call_soon_threadsafe(lambda: asyncio.create_task(close_connection()))
-        return True

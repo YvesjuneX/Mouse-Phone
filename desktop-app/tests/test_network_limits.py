@@ -63,3 +63,22 @@ class ActiveSessionEndTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(sessions.end(session_id))
         await asyncio.sleep(0)
         self.assertEqual(ended, ["ended by computer"])
+
+    async def test_ending_sessions_for_a_device_only_closes_that_device(self):
+        class CurrentLoop:
+            def call_soon_threadsafe(self, callback):
+                callback()
+
+        ended = []
+
+        async def end_connection(reason):
+            ended.append(reason)
+
+        sessions = ActiveSessions()
+        sessions.register("one", "Phone one", object(), CurrentLoop(), end_connection)
+        sessions.register("two", "Phone two", object(), CurrentLoop(), end_connection)
+
+        self.assertEqual(sessions.end_for_device("one"), 1)
+        await asyncio.sleep(0)
+        self.assertEqual(ended, ["ended by computer"])
+        self.assertEqual(len(sessions.list()), 1)
