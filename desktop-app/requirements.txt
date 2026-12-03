@@ -3,4 +3,4 @@ pyautogui>=0.9.54,<1.0
 qrcode[pil]>=8.2,<9.0
 cryptography>=50.0.2,<51.0
 zeroconf>=0.154,<0.155
-pystray>=0.19,<1.0
+pystray>=0.19.5,<1.0
